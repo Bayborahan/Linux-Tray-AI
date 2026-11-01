@@ -56,10 +56,10 @@ def extract_model_scale(model_id):
 
 
 class HFSearchWorker(QThread):
-    results_ready = pyqtSignal(list)
+    results_ready = pyqtSignal(list, str)  # (Sonuçlar, sonraki sayfa url'si)
     error_occurred = pyqtSignal(str)
 
-    def __init__(self, query="", mode="trending", limit=30, token="", author="", scale_filter="all"):
+    def __init__(self, query="", mode="trending", limit=40, token="", author="", scale_filter="all", next_url=""):
         super().__init__()
         self.query = query.strip()
         self.mode = mode
@@ -67,30 +67,44 @@ class HFSearchWorker(QThread):
         self.token = token.strip()
         self.author = author.strip()
         self.scale_filter = scale_filter
+        self.next_url = next_url.strip()
 
     def run(self):
         try:
-            headers = {"User-Agent": "TrayAI/2.0"}
+            headers = {"User-Agent": "TrayAI-LMStudioStyle/2.5"}
             if self.token:
                 headers["Authorization"] = f"Bearer {self.token}"
 
-            params = {
-                "filter": "gguf",
-                "pipeline_tag": "text-generation",
-                "limit": self.limit,
-                "full": "true"
-            }
-
-            if self.author and self.author != "all":
-                params["author"] = self.author
-
-            if self.query:
-                params["search"] = self.query
-                params["sort"] = "downloads"
-                params["direction"] = "-1"
+            if self.next_url:
+                resp = requests.get(self.next_url, headers=headers, timeout=14)
             else:
+                params = {
+                    "filter": "gguf",
+                    "limit": self.limit,
+                    "full": "true"
+                }
+
+                target_author = self.author
+                search_query = self.query
+
+                # Akıllı author tespiti (unsloth/model veya author:bartowski)
+                if search_query.startswith("author:"):
+                    target_author = search_query.split("author:", 1)[1].strip()
+                    search_query = ""
+                elif "/" in search_query and (not target_author or target_author == "all"):
+                    parts = search_query.split("/", 1)
+                    target_author = parts[0].strip()
+                    search_query = parts[1].strip()
+
+                if target_author and target_author != "all":
+                    params["author"] = target_author
+
+                if search_query:
+                    params["search"] = search_query
+
                 if self.mode == "trending":
                     params["sort"] = "trendingScore"
+                    params["direction"] = "-1"
                 elif self.mode == "likes":
                     params["sort"] = "likes"
                     params["direction"] = "-1"
@@ -101,9 +115,17 @@ class HFSearchWorker(QThread):
                     params["sort"] = "downloads"
                     params["direction"] = "-1"
 
-            resp = requests.get("https://huggingface.co/api/models", params=params, headers=headers, timeout=12)
+                resp = requests.get("https://huggingface.co/api/models", params=params, headers=headers, timeout=14)
+
             resp.raise_for_status()
             data = resp.json()
+
+            next_page_url = ""
+            link_header = resp.headers.get("Link", "")
+            if link_header:
+                m_link = re.search(r'<([^>]+)>;\s*rel="next"', link_header)
+                if m_link:
+                    next_page_url = m_link.group(1)
 
             results = []
             for item in data:
@@ -129,10 +151,9 @@ class HFSearchWorker(QThread):
                     "caps": caps
                 })
 
-            self.results_ready.emit(results)
+            self.results_ready.emit(results, next_page_url)
         except Exception as e:
             self.error_occurred.emit(str(e))
-
 
 class HFFilesWorker(QThread):
     files_ready = pyqtSignal(str, list)
@@ -150,7 +171,7 @@ class HFFilesWorker(QThread):
                 headers["Authorization"] = f"Bearer {self.token}"
 
             url = f"https://huggingface.co/api/models/{self.repo_id}/tree/main"
-            resp = requests.get(url, headers=headers, timeout=12)
+            resp = requests.get(url, headers=headers, params={"limit": 500}, timeout=15)
             resp.raise_for_status()
             tree = resp.json()
 

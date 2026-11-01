@@ -294,31 +294,79 @@ class VoiceAssistantDialog(QDialog):
 class MetadataInspectorDialog(QDialog):
     def __init__(self, parent, model_info):
         super().__init__(parent)
-        self.setWindowTitle(f"🔍 GGUF Metadata & Mimari Müfettişi — {model_info.get('filename', '')}")
-        self.resize(700, 880)
+        is_tr = getattr(parent, "current_lang", "tr") == "tr"
+        extra = model_info.get("extra_meta", {})
+
+        title_txt = f"🔍 GGUF Metadata & Mimari Müfettişi — {model_info.get('filename', '')}" if is_tr else f"🔍 GGUF Metadata & Architecture Inspector — {model_info.get('filename', '')}"
+        self.setWindowTitle(title_txt)
+        self.resize(720, 890)
         self.setStyleSheet(DARK_STYLE)
 
         layout = QVBoxLayout(self)
-        extra = model_info.get("extra_meta", {})
 
-        moe_str = f"{extra.get('expert_used_count', 0)} / {extra.get('expert_count', 0)} Aktif Uzman (MoE)" if extra.get("expert_count", 0) > 0 else "Dense (Standart Yoğun Model)"
-        mtp_str = f"<span style='color:#9ece6a;'>✓ Var ({model_info.get('mtp_layers', 1)} Katman - {extra.get('mtp_reason', 'Aktif')})</span>" if model_info.get("has_mtp") else "<span style='color:#f7768e;'>Yok</span>"
-        yarn_str = f"<span style='color:#9ece6a;'>✓ Destekleniyor ({extra.get('yarn_reason', 'Aktif')})</span>" if model_info.get("has_yarn") else "Standart RoPE"
+        moe_str = f"{extra.get('expert_used_count', 0)} / {extra.get('expert_count', 0)} " + ("Aktif Uzman (MoE)" if is_tr else "Active Experts (MoE)") if extra.get("expert_count", 0) > 0 else ("Dense (Standart Model)" if is_tr else "Dense (Standard Model)")
+        
+        if is_tr:
+            mtp_str = f"<span style='color:#9ece6a;'>✓ Var ({model_info.get('mtp_layers', 1)} Katman - {extra.get('mtp_reason', 'Aktif')})</span>" if model_info.get("has_mtp") else "<span style='color:#f7768e;'>Yok</span>"
+            yarn_str = f"<span style='color:#9ece6a;'>✓ Destekleniyor ({extra.get('yarn_reason', 'Aktif')})</span>" if model_info.get("has_yarn") else "Standart RoPE"
+            lbl_name = "Model Adı"
+            lbl_pub = "Yayıncı"
+            lbl_arch = "Mimari"
+            lbl_type = "Tip"
+            lbl_tensors = "Tensör Sayısı"
+            lbl_layers = "Katman (Blocks)"
+            lbl_emb = "Embedding"
+            lbl_ffn = "FFN Boyutu"
+            lbl_heads = "Attention Heads (Q / KV)"
+            lbl_head_dim = "Head Boyutu (K/V)"
+            lbl_rope = "RoPE Base / Scale"
+            lbl_mtp = "MTP (Multi-Token)"
+            lbl_yarn = "YaRN / Uzun Bağlam"
+            lbl_rec = "Önerilen Sampler"
+            search_ph = "🔎 Metadata anahtarı veya değeri ara (örn: rope, mtp, nextn, attention, sampling)..."
+            tbl_headers = ["Metadata Anahtarı (Key)", "Değer (Value)"]
+            tab1_title = f"📋 Tüm Metadata Alanları ({len(extra.get('all_kv', {}))})"
+            tab2_title = "💬 Jinja Chat Şablonu (Template)"
+            no_tpl_msg = "Bu modelde gömülü tokenizer.chat_template bulunamadı."
+            btn_close_txt = "Kapat"
+        else:
+            mtp_str = f"<span style='color:#9ece6a;'>✓ Yes ({model_info.get('mtp_layers', 1)} Layers - {extra.get('mtp_reason', 'Active')})</span>" if model_info.get("has_mtp") else "<span style='color:#f7768e;'>None</span>"
+            yarn_str = f"<span style='color:#9ece6a;'>✓ Supported ({extra.get('yarn_reason', 'Active')})</span>" if model_info.get("has_yarn") else "Standard RoPE"
+            lbl_name = "Model Name"
+            lbl_pub = "Publisher"
+            lbl_arch = "Architecture"
+            lbl_type = "Type"
+            lbl_tensors = "Tensor Count"
+            lbl_layers = "Layers (Blocks)"
+            lbl_emb = "Embedding"
+            lbl_ffn = "FFN Size"
+            lbl_heads = "Attention Heads (Q / KV)"
+            lbl_head_dim = "Head Dimensions (K/V)"
+            lbl_rope = "RoPE Base / Scale"
+            lbl_mtp = "MTP (Multi-Token)"
+            lbl_yarn = "YaRN / Long Context"
+            lbl_rec = "Recommended Samplers"
+            search_ph = "🔎 Search metadata key or value (e.g. rope, mtp, nextn, attention, sampling)..."
+            tbl_headers = ["Metadata Key", "Value"]
+            tab1_title = f"📋 All Metadata Fields ({len(extra.get('all_kv', {}))})"
+            tab2_title = "💬 Jinja Chat Template"
+            no_tpl_msg = "No embedded tokenizer.chat_template found in this model."
+            btn_close_txt = "Close"
 
         summary = QLabel(
-            f"<b>Model Adı:</b> {extra.get('general_name') or model_info['filename']}  |  <b>Yayıncı:</b> {model_info.get('publisher', 'Bilinmiyor')}<br>"
-            f"<b>Mimari:</b> <span style='color:#7dcfff;'>{model_info['arch'].upper()}</span>  |  "
-            f"<b>Tip:</b> <span style='color:#bb9af7;'>{moe_str}</span>  |  "
-            f"<b>Tensor Sayısı:</b> {extra.get('tensor_count', 0)}<br>"
-            f"<b>Katman (Blocks):</b> {model_info['total_layers']}  |  "
-            f"<b>Embedding:</b> {extra.get('embed_length', 0)}  |  "
-            f"<b>FFN Boyutu:</b> {extra.get('feed_forward_length', 0)}<br>"
-            f"<b>Attention Heads (Q / KV):</b> {extra.get('head_count', 0)} / {extra.get('head_count_kv', 0)}  |  "
-            f"<b>Head Boyutu (K/V):</b> {extra.get('key_length', 128)} / {extra.get('value_length', 128)}<br>"
-            f"<b>RoPE Base / Scale:</b> {extra.get('rope_freq_base', 10000):,.1f} / {extra.get('rope_scale', 1.0)} ({extra.get('rope_scaling_type', 'none')})<br>"
-            f"<b>MTP (Multi-Token):</b> {mtp_str}  |  <b>YaRN / Uzun Bağlam:</b> {yarn_str}<br>"
-            f"<b>Önerilen Sampler ({extra.get('sampler_source', 'Profil')}):</b> "
-            f"<span style='color:#e0af68;'>Temp: {model_info.get('recommended_temp', 0.7)} | Top-P: {model_info.get('recommended_topp', 0.9)} | Min-P: {model_info.get('recommended_minp', 0.05)} | Top-K: {model_info.get('recommended_top_k', 40)}</span>"
+            f"<b>{lbl_name}:</b> {extra.get('general_name') or model_info['filename']}  |  <b>{lbl_pub}:</b> {model_info.get('publisher', 'Unknown')}<br>"
+            f"<b>{lbl_arch}:</b> <span style='color:#7dcfff;'>{model_info['arch'].upper()}</span>  |  "
+            f"<b>{lbl_type}:</b> <span style='color:#bb9af7;'>{moe_str}</span>  |  "
+            f"<b>{lbl_tensors}:</b> {extra.get('tensor_count', 0)}<br>"
+            f"<b>{lbl_layers}:</b> {model_info['total_layers']}  |  "
+            f"<b>{lbl_emb}:</b> {extra.get('embed_length', 0)}  |  "
+            f"<b>{lbl_ffn}:</b> {extra.get('feed_forward_length', 0)}<br>"
+            f"<b>{lbl_heads}:</b> {extra.get('head_count', 0)} / {extra.get('head_count_kv', 0)}  |  "
+            f"<b>{lbl_head_dim}:</b> {extra.get('key_length', 128)} / {extra.get('value_length', 128)}<br>"
+            f"<b>{lbl_rope}:</b> {extra.get('rope_freq_base', 10000):,.1f} / {extra.get('rope_scale', 1.0)} ({extra.get('rope_scaling_type', 'none')})<br>"
+            f"<b>{lbl_mtp}:</b> {mtp_str}  |  <b>{lbl_yarn}:</b> {yarn_str}<br>"
+            f"<b>{lbl_rec} ({extra.get('sampler_source', 'Profile')}):</b> "
+            f"<span style='color:#e0af68;'>Temp: {model_info.get('recommended_temp', 0.7):.2f} | Top-P: {model_info.get('recommended_topp', 0.9):.2f} | Min-P: {model_info.get('recommended_minp', 0.05):.2f} | Top-K: {model_info.get('recommended_top_k', 40)}</span>"
         )
         summary.setWordWrap(True)
         summary.setStyleSheet("background: #1f2335; border: 1px solid #3b4261; padding: 10px; border-radius: 6px; font-size: 12px;")
@@ -329,12 +377,12 @@ class MetadataInspectorDialog(QDialog):
         tab_kv = QWidget()
         v_kv = QVBoxLayout(tab_kv)
         search_input = QLineEdit()
-        search_input.setPlaceholderText("🔎 Metadata anahtarı veya değeri ara (örn: rope, mtp, nextn, attention, sampling)...")
+        search_input.setPlaceholderText(search_ph)
         v_kv.addWidget(search_input)
 
         table = QTableWidget()
         table.setColumnCount(2)
-        table.setHorizontalHeaderLabels(["Metadata Anahtarı (Key)", "Değer (Value)"])
+        table.setHorizontalHeaderLabels(tbl_headers)
         table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         all_kv = extra.get("all_kv", {})
@@ -352,23 +400,22 @@ class MetadataInspectorDialog(QDialog):
                 table.setRowHidden(r, t_low not in k_item and t_low not in v_item)
 
         search_input.textChanged.connect(filter_table)
-        tabs.addTab(tab_kv, f"📋 Tüm Metadata Alanları ({len(all_kv)})")
+        tabs.addTab(tab_kv, tab1_title)
 
         tab_tpl = QWidget()
         v_tpl = QVBoxLayout(tab_tpl)
         txt_tpl = QPlainTextEdit()
         txt_tpl.setReadOnly(True)
         txt_tpl.setStyleSheet("background: #13141c; color: #73daca; font-family: monospace; font-size: 11px;")
-        txt_tpl.setPlainText(extra.get("chat_template") or "Bu modelde gömülü tokenizer.chat_template bulunamadı.")
+        txt_tpl.setPlainText(extra.get("chat_template") or no_tpl_msg)
         v_tpl.addWidget(txt_tpl)
-        tabs.addTab(tab_tpl, "💬 Jinja Chat Şablonu (Template)")
+        tabs.addTab(tab_tpl, tab2_title)
 
         layout.addWidget(tabs, 1)
 
-        btn_close = QPushButton("Kapat / Close")
+        btn_close = QPushButton(btn_close_txt)
         btn_close.clicked.connect(self.accept)
         layout.addWidget(btn_close)
-
 
 class FastScannerThread(QThread):
     new_model_found = pyqtSignal(dict)
@@ -2438,13 +2485,19 @@ class TrayAIApp(QMainWindow):
         # Yayıncı ve Model Ölçeği Filtre Çubuğu
         smart_filters_row = QHBoxLayout()
         self.cb_hf_publisher = QComboBox()
-        self.cb_hf_publisher.addItem("🏢 Tüm Yayıncılar", "all")
-        self.cb_hf_publisher.addItem("⭐ Unsloth (Önerilen)", "unsloth")
+        self.cb_hf_publisher.addItem("🏢 Tüm Yayıncılar (All Publishers)", "all")
+        self.cb_hf_publisher.addItem("⭐ Unsloth", "unsloth")
         self.cb_hf_publisher.addItem("⭐ Bartowski", "bartowski")
+        self.cb_hf_publisher.addItem("⭐ mradermacher", "mradermacher")
+        self.cb_hf_publisher.addItem("⭐ TheBloke", "TheBloke")
+        self.cb_hf_publisher.addItem("⭐ QuantFactory", "QuantFactory")
+        self.cb_hf_publisher.addItem("⭐ city96", "city96")
         self.cb_hf_publisher.addItem("🏢 Qwen", "Qwen")
+        self.cb_hf_publisher.addItem("🏢 DeepSeek", "deepseek-ai")
         self.cb_hf_publisher.addItem("🏢 Meta Llama", "meta-llama")
         self.cb_hf_publisher.addItem("🏢 Mistral AI", "mistralai")
-        self.cb_hf_publisher.addItem("🏢 DeepSeek", "deepseek-ai")
+        self.cb_hf_publisher.addItem("🏢 Google", "google")
+        self.cb_hf_publisher.addItem("🏢 Microsoft", "microsoft")
         self.cb_hf_publisher.currentIndexChanged.connect(lambda: self.fetch_hf_models(mode="search"))
 
         self.cb_hf_scale = QComboBox()
@@ -2481,6 +2534,7 @@ class TrayAIApp(QMainWindow):
         self.list_hf_models.setWordWrap(True)
         self.list_hf_models.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list_hf_models.itemClicked.connect(self.on_hf_repo_clicked)
+        self.list_hf_models.verticalScrollBar().valueChanged.connect(self._on_hf_scroll)
         l.addWidget(self.list_hf_models, 3)
 
         h_files_top = QHBoxLayout()
@@ -2515,29 +2569,63 @@ class TrayAIApp(QMainWindow):
             # Arama kutusu temizlendiğinde popüler modellere dön
             self.fetch_hf_models(mode="trending")
 
-    def fetch_hf_models(self, mode="trending"):
+    def _on_hf_scroll(self, val):
+        """Kullanıcı listenin %80'ine geldiğinde sonraki 50 modeli sessizce çeker"""
+        if getattr(self, "_hf_is_fetching", False) or not getattr(self, "_hf_next_url", ""):
+            return
+        sb = self.list_hf_models.verticalScrollBar()
+        if sb.maximum() > 0 and val >= sb.maximum() * 0.80:
+            self.fetch_hf_models(load_more=True)
+
+    def fetch_hf_models(self, mode=None, load_more=False):
+        if mode:
+            self._hf_last_mode = mode
+        else:
+            mode = getattr(self, "_hf_last_mode", "trending")
+
+        if getattr(self, "_hf_is_fetching", False):
+            return
+
+        self._hf_is_fetching = True
         query = self.input_hf.text().strip()
         author = self.cb_hf_publisher.currentData() if hasattr(self, "cb_hf_publisher") else "all"
         scale = self.cb_hf_scale.currentData() if hasattr(self, "cb_hf_scale") else "all"
-
-        self.list_hf_models.clear()
-        self.list_hf_models.addItem("⏳ Hugging Face üzerinden modeller getiriliyor...")
         token = self.cfg.get("hf_token", "")
+
+        if not load_more:
+            self._seen_hf_ids = set()
+            self._hf_next_url = ""
+            self.list_hf_models.clear()
+            self.list_hf_models.addItem("⏳ Hugging Face modelleri taranıyor...")
+
+        next_url = getattr(self, "_hf_next_url", "") if load_more else ""
+
         self.hf_search_worker = HFSearchWorker(
             query=query,
             mode=mode,
-            limit=30,
+            limit=50,
             token=token,
             author=author,
-            scale_filter=scale
+            scale_filter=scale,
+            next_url=next_url
         )
         self.hf_search_worker.results_ready.connect(self.on_hf_results_ready)
         self.hf_search_worker.error_occurred.connect(self.on_hf_error)
         self.hf_search_worker.start()
 
-    def on_hf_results_ready(self, results):
-        self.list_hf_models.clear()
-        if not results:
+    def on_hf_results_ready(self, results, next_url=""):
+        self._hf_is_fetching = False
+        self._hf_next_url = next_url
+
+        if not hasattr(self, "_seen_hf_ids"):
+            self._seen_hf_ids = set()
+
+        if self.list_hf_models.count() == 1:
+            first_item = self.list_hf_models.item(0)
+            if not first_item.data(Qt.ItemDataRole.UserRole):
+                self.list_hf_models.clear()
+
+        if not results and self.list_hf_models.count() == 0:
             self.list_hf_models.addItem("Eşleşen model bulunamadı.")
             return
 
@@ -2548,6 +2636,10 @@ class TrayAIApp(QMainWindow):
 
         for m in results:
             full_id = m.get("id", "")
+            if not full_id or full_id in self._seen_hf_ids:
+                continue
+            self._seen_hf_ids.add(full_id)
+
             if "/" in full_id:
                 publisher, model_name = full_id.split("/", 1)
             else:
@@ -2573,7 +2665,6 @@ class TrayAIApp(QMainWindow):
             card_layout.setContentsMargins(10, 6, 10, 6)
             card_layout.setSpacing(3)
 
-            # Yetenek rozetleri
             caps = m.get("caps", {})
             cap_html = ""
             if caps.get("thinking"):
@@ -2585,12 +2676,10 @@ class TrayAIApp(QMainWindow):
             if caps.get("audio"):
                 cap_html += " <span style='background:#3d2f1f; color:#ff9e64; padding:1px 5px; border-radius:3px; font-size:10px; font-weight:bold;'>🎙️ Ses</span>"
 
-            # 1. Satır: Kalın Model Adı + Yetenekler
             lbl_title = QLabel(f"<span style='font-size:13px; font-weight:bold; color:#c0caf5;'>{model_name}</span>{cap_html}")
             lbl_title.setStyleSheet("border: none; background: transparent;")
             lbl_title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
-            # 2. Satır: Yayıncı ve Teknik Detaylar
             dl_cnt = _fmt(m.get("downloads", 0))
             likes_cnt = _fmt(m.get("likes", 0))
             scale = m.get("scale", "unknown")
@@ -2616,6 +2705,7 @@ class TrayAIApp(QMainWindow):
             self.list_hf_models.setItemWidget(item, card)
 
     def on_hf_error(self, err):
+        self._hf_is_fetching = False
         self.list_hf_models.clear()
         self.list_hf_models.addItem(f"❌ Hata: {err}")
 
