@@ -151,7 +151,7 @@ def analyze_gguf_file(file_path):
             "all_kv": {}
         }
     }
-    
+
     try:
         reader = GGUFReader(file_path)
         info["extra_meta"]["tensor_count"] = len(reader.tensors)
@@ -160,6 +160,7 @@ def analyze_gguf_file(file_path):
         arch = extract_scalar(arch_field)
         if arch:
             info["arch"] = str(arch).lower()
+        arch_low = info["arch"].lower()
 
         template_str = ""
         all_kv = {}
@@ -171,7 +172,7 @@ def analyze_gguf_file(file_path):
         for key, field in reader.fields.items():
             k_low = key.lower()
             val = extract_scalar(field)
-            
+
             if val is not None:
                 s_val = str(val)
                 if len(s_val) > 400 and k_low != "tokenizer.chat_template":
@@ -215,13 +216,13 @@ def analyze_gguf_file(file_path):
                 info["extra_meta"]["expert_count"] = int(val)
             elif k_low.endswith(".expert_used_count") and isinstance(val, (int, float)):
                 info["extra_meta"]["expert_used_count"] = int(val)
-            # MTP Metadata Anahtarları (llama.cpp & Unsloth standartları)
-            elif any(m_k in k_low for m_k in ["nextn_predict_layers", "num_nextn_predict_layers", "mtp_depth", "mtp_layers", "speculative_layers", "n_predict_layers"]):
+            # Kesin MTP KV Tespiti (llama.cpp spec standardı)
+            elif any(m_k in k_low for m_k in ["nextn_predict_layers", "num_nextn_predict_layers", "mtp_depth", "mtp_layers"]):
                 if isinstance(val, (int, float)) and val > 0:
                     info["has_mtp"] = True
                     info["mtp_layers"] = int(val)
                     info["extra_meta"]["mtp_reason"] = f"GGUF KV ({key}={int(val)})"
-            # Gömülü Sampling Anahtarları
+            # Gömülü Sampling
             elif any(k_low.endswith(s) for s in [".sampling.temp", ".sampling.temperature", "general.temperature", "temperature"]) and isinstance(val, (int, float)):
                 kv_temp = float(val)
             elif any(k_low.endswith(s) for s in [".sampling.top_p", "general.top_p", "top_p"]) and isinstance(val, (int, float)):
@@ -240,70 +241,24 @@ def analyze_gguf_file(file_path):
         info["extra_meta"]["all_kv"] = all_kv
         info["publisher"] = detect_publisher(file_path, all_kv, info["extra_meta"]["general_name"])
 
-        # Head boyutu hesabı
-        emb = info["extra_meta"]["embed_length"]
-        hc = max(1, info["extra_meta"]["head_count"])
-        if info["extra_meta"]["head_count_kv"] <= 0:
-            info["extra_meta"]["head_count_kv"] = hc
-        if info["extra_meta"]["key_length"] <= 0 or info["extra_meta"]["key_length"] == 128:
-            info["extra_meta"]["key_length"] = emb // hc
-            info["extra_meta"]["value_length"] = emb // hc
-
-        # =====================================================================
-        # DETAYLI MTP (MULTI-TOKEN PREDICTION) TENSÖR VE MİMARİ TARAMASI
-        # =====================================================================
-        mtp_tensor_hits = 0
-        mtp_block_indices = set()
-        total_blocks = info["total_layers"]
-
+        # Vision ve Tensör Taraması
         for t in reader.tensors:
             tname = t.name.lower()
-            # 1. Açık MTP / NextN / Shared Head / Enorm-Hnorm-Eh_proj tensörleri
-            if any(x in tname for x in ["mtp", "nextn", "eh_proj", "shared_head", ".enorm", ".hnorm", "spec_head", "multi_token"]):
-                mtp_tensor_hits += 1
-                m_blk = re.search(r"blk\.(\d+)\.", tname)
-                if m_blk:
-                    mtp_block_indices.add(int(m_blk.group(1)))
-            else:
-                # 2. Normal block_count sayısını aşan ekstra tahmin katmanı var mı? (Örn: 61 katmanlı modelde blk.61.*)
-                m_blk = re.search(r"^blk\.(\d+)\.", tname)
-                if m_blk and int(m_blk.group(1)) >= total_blocks:
-                    mtp_block_indices.add(int(m_blk.group(1)))
-
             if "mmproj" in tname or "vision" in tname or "vpm." in tname:
                 info["has_vision"] = True
 
-        if mtp_tensor_hits > 0 or len(mtp_block_indices) > 0:
-            info["has_mtp"] = True
-            if info["mtp_layers"] <= 0:
-                info["mtp_layers"] = max(1, len(mtp_block_indices) if mtp_block_indices else 1)
-            if not info["extra_meta"]["mtp_reason"]:
-                info["extra_meta"]["mtp_reason"] = f"Tensör Tablosu ({mtp_tensor_hits} MTP tensörü)"
-
-        # Mimari / Model Ailesi Bazlı MTP Tespiti (DeepSeek-V3/R1, MiMo, Qwen3-MoE, GLM-4.5)
-        fn_and_name = (info["filename"] + " " + info["extra_meta"]["general_name"]).lower()
-        arch_low = info["arch"].lower()
-        if not info["has_mtp"]:
-            if any(k in fn_and_name for k in ["mtp", "nextn", "deepseek-v3", "deepseek-r1-0528", "mimo-", "glm-4.5"]) or arch_low in ("deepseek2", "mimo", "qwen3moe"):
-                info["has_mtp"] = True
-                info["mtp_layers"] = max(1, info["mtp_layers"] or 1)
-                info["extra_meta"]["mtp_reason"] = f"Mimari MTP Desteği ({info['arch'].upper()})"
-
-        # =====================================================================
-        # DETAYLI YaRN VE UZUN BAĞLAM (CONTEXT EXTENSION) TESPİTİ
-        # =====================================================================
+        # YaRN Tespiti
         rope_base = info["extra_meta"]["rope_freq_base"]
         if info["extra_meta"]["rope_scale"] > 1.0:
             info["has_yarn"] = True
             if not info["extra_meta"]["yarn_reason"]:
                 info["extra_meta"]["yarn_reason"] = f"rope_scale={info['extra_meta']['rope_scale']}"
         elif arch_low in ("qwen2", "qwen2moe", "qwen3", "qwen3moe", "deepseek2", "llama", "mistral", "gemma2", "gemma3") and (rope_base >= 100000.0 or info["max_context"] >= 32768):
-            # Qwen, Llama-3, DeepSeek ve Gemma modelleri yüksek RoPE base ile YaRN genişletmesini doğal destekler
             info["has_yarn"] = True
             if not info["extra_meta"]["yarn_reason"]:
                 info["extra_meta"]["yarn_reason"] = f"Yüksek RoPE Base ({int(rope_base):,}) & YaRN Uyumlu Mimari"
 
-        # Quant Tespiti
+        # 1. Öncelikli Quant Tespiti: Dosya Adı
         fn_up = info["filename"].upper()
         for q in [
             "Q8_0", "Q6_K_XL", "Q6_K_L", "Q6_K", "Q5_K_XL", "Q5_K_L", "Q5_K_M", "Q5_K_S",
@@ -314,22 +269,31 @@ def analyze_gguf_file(file_path):
                 info["quant"] = q
                 break
 
-        # Thinking / Tools / Vision Tespiti
-        fn_low = info["filename"].lower()
+        # 2. İkincil Quant Tespiti: Tensör Tipi Fallback
+        if info["quant"] == "Bilinmiyor" and reader.tensors:
+            try:
+                first_t_type = str(reader.tensors[0].tensor_type.name).upper()
+                if first_t_type in ["Q4_K", "Q4_K_M", "Q8_0", "Q5_K_M", "Q6_K", "IQ4_NL", "F16", "BF16"]:
+                    info["quant"] = first_t_type
+            except Exception:
+                pass
+
+        # Thinking / Tools
+        fn_and_name = (info["filename"] + " " + info["extra_meta"]["general_name"]).lower()
         if template_str:
             if any(w in template_str for w in ["<think>", "thought", "reasoning", "think_start", "enable_thinking"]):
                 info["has_thinking"] = True
             if any(w in template_str for w in ["tools", "tool_call", "<tool_call>", "function", "mcp"]):
                 info["has_tools"] = True
 
-        if any(w in fn_and_name for w in ["qwen3", "qwq", "r1", "thinking", "reasoning", "deepseek", "marco-o1", "s1-", "qwq-"]):
+        if any(w in fn_and_name for w in ["qwen3", "qwq", "r1", "thinking", "reasoning", "deepseek", "marco-o1", "s1-"]):
             info["has_thinking"] = True
-        if any(w in fn_and_name for w in ["vl", "vision", "llava", "pixtral", "minicpm-v", "gemma-3-4b", "gemma-3-12b", "gemma-3-27b"]):
+        if any(w in fn_and_name for w in ["vl", "vision", "llava", "pixtral", "minicpm-v"]):
             info["has_vision"] = True
         if any(w in fn_and_name for w in ["instruct", "coder", "qwen", "llama-3", "mistral", "gemma", "hermes", "tool"]):
             info["has_tools"] = True
 
-        # Akıllı Sıcaklık, Top-P, Min-P, Top-K Çıkarımı
+        # Akıllı Sampler Profili
         t_val, tp_val, mp_val, tk_val, s_src = infer_optimal_samplers(
             info["filename"], info["arch"], info["extra_meta"]["general_name"],
             info["has_thinking"], kv_temp, kv_topp, kv_minp, kv_topk

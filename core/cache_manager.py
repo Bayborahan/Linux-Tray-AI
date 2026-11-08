@@ -2,7 +2,7 @@ import sqlite3
 import os
 import json
 
-CACHE_SCHEMA_VERSION = 3
+CACHE_SCHEMA_VERSION = 5
 
 class CacheManager:
     def __init__(self, db_path=os.path.expanduser("~/.config/tray-ai/models_cache.db")):

@@ -3759,7 +3759,7 @@ class TrayAIApp(QMainWindow):
             self.cfg.setdefault("per_model_cfg", {})[path] = {"ngl": layers, "ctx": base_ctx}
 
         has_real_mtp = bool(info.get("has_mtp", False))
-        self.chk_mtp.setEnabled(True)
+        self.chk_mtp.setEnabled(has_real_mtp)
         if has_real_mtp:
             mtp_l = max(1, int(info.get("mtp_layers", 1)))
             reason = extra_m.get("mtp_reason", "Algılandı")
@@ -4147,7 +4147,8 @@ class TrayAIApp(QMainWindow):
             if "thinking_tokens" in saved and hasattr(self, "spin_thinking_tokens"):
                 self.spin_thinking_tokens.setValue(int(saved["thinking_tokens"]))
             if "mtp" in saved and hasattr(self, "chk_mtp"):
-                self.chk_mtp.setChecked(bool(saved["mtp"]))
+                has_mtp_support = bool(self.active_model_info.get("has_mtp", False)) if getattr(self, "active_model_info", None) else False
+                self.chk_mtp.setChecked(bool(saved["mtp"]) and has_mtp_support)
             if "enable_draft" in saved and hasattr(self, "chk_enable_draft"):
                 self.chk_enable_draft.setChecked(bool(saved["enable_draft"]))
             if "draft_path" in saved and saved["draft_path"] and os.path.exists(saved["draft_path"]):
@@ -4363,7 +4364,8 @@ class TrayAIApp(QMainWindow):
 
         # Spekülatif Çıkarım / MTP Ayarları (LM Studio Standartları)
         draft_val = str(self.spin_draft_max.value()) if hasattr(self, "spin_draft_max") and self.spin_draft_max.isEnabled() else "3"
-        if self.chk_mtp.isChecked():
+        has_real_mtp = bool(self.active_model_info.get("has_mtp", False)) if getattr(self, "active_model_info", None) else False
+        if self.chk_mtp.isChecked() and has_real_mtp:
             extra.extend([
                 "--spec-type", "draft-mtp",
                 "--spec-draft-n-max", draft_val,
