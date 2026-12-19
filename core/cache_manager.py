@@ -2,7 +2,7 @@ import sqlite3
 import os
 import json
 
-CACHE_SCHEMA_VERSION = 5
+CACHE_SCHEMA_VERSION = 7
 
 class CacheManager:
     def __init__(self, db_path=os.path.expanduser("~/.config/tray-ai/models_cache.db")):
@@ -63,7 +63,7 @@ class CacheManager:
             "recommended_temp": extra.get("recommended_temp", 0.70),
             "recommended_topp": extra.get("recommended_topp", 0.90),
             "recommended_minp": extra.get("recommended_minp", 0.05),
-            " recommended_top_k": extra.get("recommended_top_k", 40),
+            "recommended_top_k": extra.get("recommended_top_k", 40),
             "extra_meta": extra
         }
 

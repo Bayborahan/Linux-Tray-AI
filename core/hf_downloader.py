@@ -4,6 +4,7 @@ import time
 import json
 import hashlib
 import requests
+from urllib.parse import quote
 from concurrent.futures import ThreadPoolExecutor
 from PyQt6.QtCore import QThread, pyqtSignal
 
@@ -11,7 +12,9 @@ QUANT_PATTERNS = [
     "Q8_0", "Q6_K_L", "Q6_K", "Q5_K_L", "Q5_K_M", "Q5_K_S",
     "Q4_K_L", "Q4_K_M", "Q4_K_S", "Q4_0", "IQ4_XS", "IQ4_NL",
     "Q3_K_L", "Q3_K_M", "Q3_K_S", "IQ3_M", "IQ3_XS",
-    "Q2_K_L", "Q2_K", "IQ2_M", "IQ2_XXS", "BF16", "F16", "F32"
+    "Q2_K_L", "Q2_K", "IQ2_M", "IQ2_XXS",
+    "Q1_0_G128", "Q1_0_128", "Q1_0", "TQ1_0", "TQ2_0", "IQ1_M", "IQ1_S",
+    "NVFP4", "MXFP4", "BF16", "F16", "F32"
 ]
 
 def detect_capabilities_from_tags_and_name(model_id, tags=None):
@@ -38,7 +41,7 @@ def extract_quant_from_filename(filename):
 
 def extract_model_scale(model_id):
     m_low = model_id.lower()
-    m = re.search(r"(\d+(?:\.\d+)?)\s*b", m_low)
+    m = re.search(r"(?:^|[^a-z0-9])(\d+(?:\.\d+)?)\s*b(?:[^a-z0-9]|$)", m_low)
     if m:
         try:
             val = float(m.group(1))
@@ -171,12 +174,16 @@ class HFFilesWorker(QThread):
                 headers["Authorization"] = f"Bearer {self.token}"
 
             url = f"https://huggingface.co/api/models/{self.repo_id}/tree/main"
-            resp = requests.get(url, headers=headers, params={"limit": 500}, timeout=15)
+            resp = requests.get(url, headers=headers, params={"recursive": "true", "limit": 500}, timeout=15)
+            if resp.status_code != 200:
+                resp = requests.get(url, headers=headers, params={"limit": 500}, timeout=15)
             resp.raise_for_status()
             tree = resp.json()
 
             gguf_files = []
             for node in tree:
+                if node.get("type") == "directory":
+                    continue
                 path = node.get("path", "")
                 if path.lower().endswith(".gguf"):
                     size_bytes = node.get("size", 0)
@@ -187,7 +194,8 @@ class HFFilesWorker(QThread):
 
                     size_gb = round(size_bytes / (1024 ** 3), 2) if size_bytes > 0 else 0.0
                     quant = extract_quant_from_filename(path)
-                    dl_url = f"https://huggingface.co/{self.repo_id}/resolve/main/{path}"
+                    encoded_path = quote(path, safe="/")
+                    dl_url = f"https://huggingface.co/{self.repo_id}/resolve/main/{encoded_path}"
                     gguf_files.append({
                         "filename": os.path.basename(path),
                         "rel_path": path,
@@ -199,6 +207,7 @@ class HFFilesWorker(QThread):
                         "repo_id": self.repo_id
                     })
 
+            gguf_files.sort(key=lambda x: (x["size_gb"], x["filename"].lower()))
             self.files_ready.emit(self.repo_id, gguf_files)
         except Exception as e:
             self.error_occurred.emit(str(e))
@@ -287,12 +296,10 @@ class DownloadWorker(QThread):
                 if calc_hash != self.expected_sha256:
                     raise ValueError(f"SHA-256 Uyuşmazlığı! Beklenen: {self.expected_sha256[:12]}... Hesaplanan: {calc_hash[:12]}...")
 
-            # GGUF Başlık Sağlamlık Kontrolü
+            # GGUF Başlık Sağlamlık Kontrolü (yeni/1-bit quant tiplerinde de çökmez)
             try:
-                from gguf import GGUFReader
-                reader = GGUFReader(part_path)
-                if len(reader.fields) < 3:
-                    raise ValueError("GGUF metaveri anahtar tablosu boş veya eksik!")
+                from core.gguf_parser import validate_gguf_header
+                validate_gguf_header(part_path)
             except Exception as ge:
                 raise ValueError(f"GGUF Başlık Hatası: {ge}")
 
@@ -319,9 +326,11 @@ class DownloadWorker(QThread):
                 parts = []
 
         if not parts:
-            fd = os.open(part_path, os.O_RDWR | os.O_CREAT)
-            os.ftruncate(fd, total_size)
-            os.close(fd)
+            fd = os.open(part_path, os.O_RDWR | os.O_CREAT, 0o644)
+            try:
+                os.ftruncate(fd, total_size)
+            finally:
+                os.close(fd)
 
             chunk_size = total_size // self.num_threads
             for i in range(self.num_threads):
@@ -330,58 +339,57 @@ class DownloadWorker(QThread):
                 parts.append({"id": i, "start": s, "current": s, "end": e})
 
         fd = os.open(part_path, os.O_RDWR)
+        try:
+            def _worker(p_idx):
+                p = parts[p_idx]
+                if p["current"] > p["end"]:
+                    return
+                h = headers.copy()
+                h["Range"] = f"bytes={p['current']}-{p['end']}"
+                try:
+                    with requests.get(self.url, headers=h, stream=True, timeout=25) as r:
+                        r.raise_for_status()
+                        for chunk in r.iter_content(chunk_size=512 * 1024):
+                            if self._is_cancelled or self._is_paused:
+                                break
+                            if chunk:
+                                os.pwrite(fd, chunk, p["current"])
+                                p["current"] += len(chunk)
+                except Exception as ex:
+                    if not (self._is_cancelled or self._is_paused):
+                        raise ex
 
-        def _worker(p_idx):
-            p = parts[p_idx]
-            if p["current"] > p["end"]:
-                return
-            h = headers.copy()
-            h["Range"] = f"bytes={p['current']}-{p['end']}"
-            try:
-                with requests.get(self.url, headers=h, stream=True, timeout=25) as r:
-                    r.raise_for_status()
-                    for chunk in r.iter_content(chunk_size=512 * 1024):
-                        if self._is_cancelled or self._is_paused:
-                            break
-                        if chunk:
-                            os.pwrite(fd, chunk, p["current"])
-                            p["current"] += len(chunk)
-            except Exception as ex:
-                if not (self._is_cancelled or self._is_paused):
-                    raise ex
+            last_emit = time.time()
+            last_dl = sum(p["current"] - p["start"] for p in parts)
 
-        last_emit = time.time()
-        last_dl = sum(p["current"] - p["start"] for p in parts)
+            with ThreadPoolExecutor(max_workers=self.num_threads) as executor:
+                futures = [executor.submit(_worker, i) for i in range(self.num_threads)]
 
-        with ThreadPoolExecutor(max_workers=self.num_threads) as executor:
-            futures = [executor.submit(_worker, i) for i in range(self.num_threads)]
+                while True:
+                    if self._is_cancelled or self._is_paused:
+                        break
+                    done_cnt = sum(1 for f in futures if f.done())
+                    tot_dl = sum(p["current"] - p["start"] for p in parts)
+                    now = time.time()
+                    dt = max(0.05, now - last_emit)
 
-            while True:
-                if self._is_cancelled or self._is_paused:
-                    break
-                done_cnt = sum(1 for f in futures if f.done())
-                tot_dl = sum(p["current"] - p["start"] for p in parts)
-                now = time.time()
-                dt = max(0.05, now - last_emit)
+                    if dt >= 0.3 or tot_dl >= total_size:
+                        spd = ((tot_dl - last_dl) / (1024 * 1024)) / dt
+                        pct = int((tot_dl / total_size) * 100) if total_size > 0 else 0
+                        self.progress.emit(self.task_id, pct, tot_dl / (1024*1024), total_size / (1024*1024), max(0.0, spd))
+                        last_emit = now
+                        last_dl = tot_dl
 
-                if dt >= 0.3 or tot_dl >= total_size:
-                    spd = ((tot_dl - last_dl) / (1024 * 1024)) / dt
-                    pct = int((tot_dl / total_size) * 100) if total_size > 0 else 0
-                    self.progress.emit(self.task_id, pct, tot_dl / (1024*1024), total_size / (1024*1024), max(0.0, spd))
-                    last_emit = now
-                    last_dl = tot_dl
+                    if done_cnt == self.num_threads:
+                        break
+                    time.sleep(0.15)
 
-                if done_cnt == self.num_threads:
-                    break
-                time.sleep(0.15)
-
-            # Olası iş parçacığı hatalarını yakala
-            for f in futures:
-                if f.done() and f.exception() and not (self._is_cancelled or self._is_paused):
-                    os.close(fd)
-                    raise f.exception()
-
-        os.close(fd)
+                # Olası iş parçacığı hatalarını yakala
+                for f in futures:
+                    if f.done() and f.exception() and not (self._is_cancelled or self._is_paused):
+                        raise f.exception()
+        finally:
+            os.close(fd)
 
         # Durum dosyasını kaydet
         if not self._is_cancelled:

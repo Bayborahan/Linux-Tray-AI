@@ -1,11 +1,17 @@
 import json
 import time
 import os
+import threading
 import requests
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from PyQt6.QtCore import QThread, pyqtSignal
+
+
+class ReusableThreadingHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
 
 class GatewayRequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -83,7 +89,7 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
             return
 
         if clean_path in ("", "/health"):
-            resp = b'{"status": "ok", "service": "Tray-AI Gateway"}'
+            resp = b'{"status": "ok", "service": "Linux Tray AI Gateway"}'
             self._send_json_response(200, resp)
             return
 
@@ -133,6 +139,7 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
         model_name = raw_model[:-7] if raw_model.endswith(":latest") else raw_model
         is_stream = payload.get("stream", True)
 
+        self.server.gateway_ref.sig_activity.emit()
         self._ensure_model_loaded(model_name)
 
         upstream_port = self.server.gateway_ref.upstream_port
@@ -218,26 +225,28 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
             requested_model = payload.get("model", "")
             if requested_model.endswith(":latest"):
                 requested_model = requested_model[:-7]
+            self.server.gateway_ref.sig_activity.emit()
             self._ensure_model_loaded(requested_model)
         except Exception:
             pass
         self._proxy_request("POST", body)
 
     def _ensure_model_loaded(self, requested_model):
-        active_id = self.server.gateway_ref.get_active_model_id_callback()
-        upstream_port = self.server.gateway_ref.upstream_port
-        is_ready = self._check_engine_ready(upstream_port)
+        with self.server.gateway_ref._switch_lock:
+            active_id = self.server.gateway_ref.get_active_model_id_callback()
+            upstream_port = self.server.gateway_ref.upstream_port
+            is_ready = self._check_engine_ready(upstream_port)
 
-        if (requested_model and requested_model != active_id) or not is_ready:
-            self.server.gateway_ref.log_signal.emit(f"🔄 Model Hazırlanıyor: {requested_model}")
-            self.server.gateway_ref.sig_switch_model.emit(requested_model)
-            
-            start_t = time.time()
-            time.sleep(1.0)
-            while time.time() - start_t < 120:
-                if self._check_engine_ready(upstream_port):
-                    return
-                time.sleep(0.5)
+            if (requested_model and requested_model != active_id) or not is_ready:
+                self.server.gateway_ref.log_signal.emit(f"Model Hazırlanıyor: {requested_model or 'Varsayılan'}")
+                self.server.gateway_ref.sig_switch_model.emit(requested_model or "")
+
+                start_t = time.time()
+                time.sleep(1.0)
+                while time.time() - start_t < 120:
+                    if self._check_engine_ready(upstream_port):
+                        return
+                    time.sleep(0.5)
 
     def _check_engine_ready(self, port):
         try:
@@ -341,6 +350,7 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
 class APIGatewayServer(QThread):
     log_signal = pyqtSignal(str)
     sig_switch_model = pyqtSignal(str)
+    sig_activity = pyqtSignal()
 
     def __init__(self, host="0.0.0.0", port=8080, upstream_port=8081,
                  get_all_models_func=None, get_active_model_id_func=None):
@@ -350,18 +360,23 @@ class APIGatewayServer(QThread):
         self.upstream_port = upstream_port
         self.get_all_models_callback = get_all_models_func or (lambda: [])
         self.get_active_model_id_callback = get_active_model_id_func or (lambda: "")
+        self._switch_lock = threading.Lock()
         self.httpd = None
 
     def run(self):
         try:
-            self.httpd = ThreadingHTTPServer((self.host, self.port), GatewayRequestHandler)
+            self.httpd = ReusableThreadingHTTPServer((self.host, self.port), GatewayRequestHandler)
             self.httpd.gateway_ref = self
-            self.log_signal.emit(f"🌐 Hibrit Gateway Aktif (OpenAI + Ollama): http://{self.host}:{self.port}")
+            self.log_signal.emit(f"Hibrit Gateway Aktif (OpenAI + Ollama): http://{self.host}:{self.port}")
             self.httpd.serve_forever()
         except Exception as e:
-            self.log_signal.emit(f"⚠️ Gateway Başlatılamadı: {e}")
+            self.log_signal.emit(f"Gateway Başlatılamadı: {e}")
 
     def stop(self):
         if self.httpd:
-            self.httpd.shutdown()
-            self.httpd.server_close()
+            try:
+                self.httpd.shutdown()
+                self.httpd.server_close()
+            except Exception:
+                pass
+            self.httpd = None

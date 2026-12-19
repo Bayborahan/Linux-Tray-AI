@@ -1,0 +1,5 @@
+APP_NAME = "Linux Tray AI"
+APP_VERSION = "1.2.0"
+GITHUB_REPO = "Bayborahan/Linux-Tray-AI"
+GITHUB_RELEASES_URL = f"https://github.com/{GITHUB_REPO}/releases"
+GITHUB_API_LATEST_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

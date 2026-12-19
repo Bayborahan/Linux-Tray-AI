@@ -21,10 +21,11 @@ QTabWidget::pane {
 QTabBar::tab {
     background: #1f2335;
     color: #7aa2f7;
-    padding: 8px 14px;
-    margin-right: 3px;
+    padding: 7px 10px;
+    margin-right: 2px;
     border-top-left-radius: 6px;
     border-top-right-radius: 6px;
+    font-size: 12px;
     font-weight: 500;
 }
 QTabBar::tab:selected {

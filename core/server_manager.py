@@ -58,7 +58,7 @@ class ServerLogReader(QThread):
                         self.server_ready.emit()
 
                 if any(t in low for t in ["tool_calls", "<tool_call>", "\"tools\":", "function_call"]):
-                    self.tool_call_detected.emit("🔧 Uzak İstemci Araç / Ajan (Tool) Çağrısı Aktif")
+                    self.tool_call_detected.emit("Uzak İstemci Araç / Ajan (Tool) Çağrısı Aktif")
 
             ret = self.process.wait()
             self.server_stopped.emit(ret)
@@ -210,33 +210,64 @@ class ServerManager:
         self.engines_dir = os.path.abspath(engines_dir)
         self.process = None
         self.reader_thread = None
+        self._help_cache = {}
+
+    def supports_flag(self, engine_name, flag):
+        """Checks whether the llama-server binary advertises a given CLI flag in --help."""
+        engine_path = os.path.join(self.engines_dir, engine_name)
+        if not os.path.exists(engine_path):
+            return False
+        try:
+            mtime = os.path.getmtime(engine_path)
+            cache_key = (engine_path, mtime)
+            if cache_key not in self._help_cache:
+                run_env = self.get_clean_system_env()
+                out = subprocess.check_output(
+                    [engine_path, "--help"],
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    timeout=4,
+                    cwd=self.engines_dir,
+                    env=run_env
+                )
+                self._help_cache[cache_key] = out
+            return flag in self._help_cache[cache_key]
+        except Exception:
+            return False
+
+    def cancel_active_slots(self, port):
+        """Attempts to stop active generation gracefully via llama-server's slots endpoint without reloading the model."""
+        if not self.is_running():
+            return False
+        base_url = f"http://127.0.0.1:{port}"
+        cancelled = False
+        try:
+            r = requests.get(f"{base_url}/slots", timeout=1.0)
+            if r.status_code == 200:
+                slots = r.json()
+                if isinstance(slots, list):
+                    for s in slots:
+                        if s.get("is_processing") or s.get("state", 0) != 0:
+                            slot_id = s.get("id", 0)
+                            for action in ("erase", "cancel"):
+                                try:
+                                    res = requests.post(f"{base_url}/slots/{slot_id}?action={action}", timeout=1.5)
+                                    if res.status_code in (200, 204):
+                                        cancelled = True
+                                        break
+                                except Exception:
+                                    pass
+        except Exception:
+            pass
+        return cancelled
 
     def get_clean_system_env(self, extra_env=None):
         """
-        PyInstaller'ın paketlediği eski libstdc++.so.6'nın sistemdeki
-        güncel motoru bozmasını engeller.
+        PyInstaller'ın paketlediği eski libstdc++.so.6 / libcurl vb. kütüphanelerin
+        sistemdeki güncel motoru bozmasını engeller.
         """
-        run_env = os.environ.copy()
-
-        # PyInstaller'ın enjekte ettiği LD_LIBRARY_PATH'i temizle
-        orig_ld = run_env.get("LD_LIBRARY_PATH", "")
-        cleaned_paths = []
-        for p in orig_ld.split(":"):
-            if p and "_internal" not in p and "/opt/tray-ai" not in p:
-                cleaned_paths.append(p)
-
-        # Önceliği her zaman motorun kendi klasörüne ve sistem kütüphanelerine ver
-        system_lib_paths = [
-            self.engines_dir,
-            "/usr/lib/x86_64-linux-gnu",
-            "/usr/lib",
-            "/lib/x86_64-linux-gnu",
-            "/lib"
-        ]
-        
-        final_ld = ":".join(system_lib_paths + cleaned_paths)
-        run_env["LD_LIBRARY_PATH"] = final_ld
-
+        from core.engine_updater import get_clean_host_env
+        run_env = get_clean_host_env(self.engines_dir)
         if extra_env:
             run_env.update(extra_env)
         return run_env
@@ -250,6 +281,7 @@ class ServerManager:
         if not os.path.exists(engine_path):
             fallback_paths = [
                 os.path.join(os.path.expanduser("~/.local/share/tray-ai/engines"), engine_name),
+                os.path.join("/opt/linux-tray-ai/engines", engine_name),
                 os.path.join("/opt/tray-ai/engines", engine_name)
             ]
             found = False

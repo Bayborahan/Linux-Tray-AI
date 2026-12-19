@@ -1,3 +1,9 @@
 #!/usr/bin/env bash
 cd "$(dirname "$0")"
-./venv/bin/python3 main.py
+if [ -x "./venv/bin/python3" ]; then
+    exec ./venv/bin/python3 main.py "$@"
+elif [ -x "./.venv/bin/python3" ]; then
+    exec ./.venv/bin/python3 main.py "$@"
+else
+    exec python3 main.py "$@"
+fi
