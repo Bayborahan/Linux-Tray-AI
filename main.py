@@ -2203,5 +2203,15 @@ class MainRunner:
 
 
 if __name__ == "__main__":
+    if any(a in ("--version", "-v") for a in sys.argv[1:]):
+        from core.version import APP_NAME, APP_VERSION
+        print(f"{APP_NAME} v{APP_VERSION}")
+        sys.exit(0)
+    if any(a in ("--help", "-h") for a in sys.argv[1:]):
+        print(
+            "Linux Tray AI — Local GGUF LLM Server & Assistant\n"
+            "Usage: linux-tray-ai [--quick-assist | --chat | --voice | --version | --help]"
+        )
+        sys.exit(0)
     runner = MainRunner()
     runner.run()

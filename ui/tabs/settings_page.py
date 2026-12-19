@@ -549,8 +549,13 @@ class SettingsPageMixin:
         return f'"{exec_path}"' if " " in exec_path else exec_path
 
     def _heal_autostart_if_needed(self):
-        """Updates stale Exec= paths in ~/.config/autostart/linux-tray-ai.desktop after packaging or moving directories."""
-        autostart_file = os.path.expanduser("~/.config/autostart/linux-tray-ai.desktop")
+        """Migrates legacy tray-ai.desktop and updates stale Exec= paths in ~/.config/autostart/linux-tray-ai.desktop."""
+        autostart_dir = os.path.expanduser("~/.config/autostart")
+        autostart_file = os.path.join(autostart_dir, "linux-tray-ai.desktop")
+        legacy_file = os.path.join(autostart_dir, "tray-ai.desktop")
+        if os.path.isfile(legacy_file) and not os.path.isfile(autostart_file):
+            self.toggle_autostart(True)
+            return
         if not os.path.isfile(autostart_file):
             return
         try:
@@ -620,12 +625,14 @@ class SettingsPageMixin:
             "Version=1.0\n"
             "Type=Application\n"
             "Name=Linux Tray AI\n"
-            "Comment=Local GGUF LLM Server in System Tray\n"
+            "GenericName=Local GGUF LLM Server\n"
+            "Comment=Local GGUF LLM Server & Assistant in System Tray\n"
             f"Exec={self._format_desktop_exec(exec_path)}\n"
             f"Path={work_dir}\n"
             f"Icon={self._get_desktop_icon_value()}\n"
             "Terminal=false\n"
-            "Categories=Development;ArtificialIntelligence;Utility;\n"
+            "Categories=Utility;\n"
+            "Keywords=AI;LLM;GGUF;Ollama;Tray;Chat;Whisper;\n"
             "StartupWMClass=linux-tray-ai\n"
         )
         with open(desk_file, "w", encoding="utf-8") as f:

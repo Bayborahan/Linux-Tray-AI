@@ -101,13 +101,17 @@ jobs:
         mkdir -p package_root/usr/bin
         mkdir -p package_root/usr/share/applications
         mkdir -p package_root/usr/share/icons/hicolor/scalable/apps
+        mkdir -p package_root/usr/share/icons/hicolor/256x256/apps
         cp -r dist/linux-tray-ai/* package_root/opt/linux-tray-ai/
         ln -s /opt/linux-tray-ai/linux-tray-ai package_root/usr/bin/linux-tray-ai
         ln -s /opt/linux-tray-ai/linux-tray-ai package_root/usr/bin/tray-ai
         if [ -f assets/linux-tray-ai.svg ]; then
           cp assets/linux-tray-ai.svg package_root/usr/share/icons/hicolor/scalable/apps/linux-tray-ai.svg
         fi
-        printf "[Desktop Entry]\nVersion=1.0\nType=Application\nName=Linux Tray AI\nComment=Local GGUF LLM Server in System Tray\nExec=/usr/bin/linux-tray-ai\nIcon=linux-tray-ai\nTerminal=false\nCategories=Development;ArtificialIntelligence;Utility;\nStartupWMClass=linux-tray-ai\n" > package_root/usr/share/applications/linux-tray-ai.desktop
+        if [ -f assets/icon.png ]; then
+          cp assets/icon.png package_root/usr/share/icons/hicolor/256x256/apps/linux-tray-ai.png
+        fi
+        printf "[Desktop Entry]\nVersion=1.0\nType=Application\nName=Linux Tray AI\nGenericName=Local GGUF LLM Server\nComment=Local GGUF LLM Server & Assistant in System Tray\nExec=/usr/bin/linux-tray-ai\nIcon=linux-tray-ai\nTerminal=false\nCategories=Utility;\nKeywords=AI;LLM;GGUF;Ollama;Tray;Chat;Whisper;\nStartupWMClass=linux-tray-ai\n" > package_root/usr/share/applications/linux-tray-ai.desktop
 
         printf "#!/bin/sh\nset -e\ncommand -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q /usr/share/applications || true\ncommand -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true\n" > /tmp/postinst.sh
         chmod +x /tmp/postinst.sh
